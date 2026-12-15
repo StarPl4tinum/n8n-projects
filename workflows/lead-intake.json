@@ -1,0 +1,749 @@
+{
+  "name": "Lead intake",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "lead-intake/v1",
+        "responseMode": "responseNode",
+        "options": {
+          "allowedOrigins": "https://REPLACE-with-client-site.de",
+          "ignoreBots": true
+        }
+      },
+      "id": "8c9b7d8e-67ae-4995-918c-644a12c22e04",
+      "name": "Webhook: lead form",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.3,
+      "position": [
+        0,
+        304
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// ---- CONFIG (v1: hardcoded. Multi-client: load from a \"clients\" data table by client_id) ----\nconst CONFIG = {\n  client_id: 'demo-client',                    // ASSUMPTION: placeholder\n  retention_days: 180,                         // ASSUMPTION: policy decision, not a legal number\n  privacy_notice_version: 'privacy-2026-12',   // which privacy notice the form linked to\n  max_len: { name: 200, email: 254, phone: 40, company: 200, message: 5000, url: 500, utm: 100 }\n};\n\nconst req = $input.first().json;\nconst b = (req.body && typeof req.body === 'object' && !Array.isArray(req.body)) ? req.body : {};\nconst L = CONFIG.max_len;\nconst errors = [];\n\n// Honeypot: hidden field \"website\" that humans never fill. Bots get a fake 200, nothing is stored.\nif (String(b.website || '').trim() !== '') {\n  return [{ json: { outcome: 'spam' } }];\n}\n\nfunction field(key, max, keepNewlines) {\n  let s = b[key] == null ? '' : String(b[key]).trim();\n  if (!keepNewlines) s = s.replace(/\\s+/g, ' ');\n  if (s.length > max) errors.push(key + ': too long (max ' + max + ')');\n  return s.slice(0, max);\n}\nfunction bool(v) { return v === true || v === 1 || v === '1' || v === 'true' || v === 'on'; }\n\nconst name    = field('name', L.name);\nconst email   = field('email', L.email).toLowerCase();\nconst phone   = field('phone', L.phone);\nconst company = field('company', L.company);\nconst message = field('message', L.message, true);\n\nif (!name) errors.push('name: required');\nif (!email) errors.push('email: required');\nelse if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)) errors.push('email: invalid format');\nif (!message) errors.push('message: required');\n\nif (errors.length > 0) {\n  return [{ json: { outcome: 'invalid', errors: errors } }];   // no PII passed on\n}\n\n// Idempotency: the form should send a UUID generated once per page load.\nconst sid = String(b.submission_id || '');\nconst submission_id = /^[A-Za-z0-9-]{8,64}$/.test(sid) ? sid : 'exec-' + $execution.id;\n\nconst now = new Date();\nconst deleteAfter = new Date(now.getTime() + CONFIG.retention_days * 86400000);\nconst consentMarketing = bool(b.consent_marketing);\n\nreturn [{ json: {\n  outcome: 'valid',\n  client_id: CONFIG.client_id,\n  dedup_key: CONFIG.client_id + '|' + email,   // no Gmail dot/plus folding: wrong merges are worse than duplicates\n  submission_id: submission_id,\n  name: name, email: email, phone: phone, company: company, message: message,\n  source_url: field('source_url', L.url),\n  utm_source: field('utm_source', L.utm),\n  utm_medium: field('utm_medium', L.utm),\n  utm_campaign: field('utm_campaign', L.utm),\n  consent_marketing: consentMarketing,\n  consent_marketing_at: consentMarketing ? now.toISOString() : null,\n  privacy_notice_version: CONFIG.privacy_notice_version,\n  status: 'new',\n  received_at: now.toISOString(),\n  delete_after: deleteAfter.toISOString()\n} }];\n"
+      },
+      "id": "d09f5545-d1c7-4a16-afeb-cf1d5e0c077d",
+      "name": "Normalize & validate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        304
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.outcome }}",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              },
+              "rightValue": "valid"
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "43f0aceb-b733-47fe-beda-bc72bd2d13ae",
+      "name": "Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        480,
+        304
+      ]
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "",
+          "cachedResultName": "Leads (select your spreadsheet)"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "leads"
+        },
+        "filtersUI": {
+          "values": [
+            {
+              "lookupColumn": "dedup_key",
+              "lookupValue": "={{ $json.dedup_key }}"
+            }
+          ]
+        },
+        "options": {
+          "returnFirstMatch": true
+        }
+      },
+      "id": "3b595478-3bce-4cfc-b597-4d7a21229b64",
+      "name": "Look up dedup_key",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        720,
+        208
+      ],
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.row_number ?? \"\" }}",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              },
+              "rightValue": ""
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "97c6f176-4eb0-474a-a44f-6b0d5be61d51",
+      "name": "Known lead?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        960,
+        208
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "",
+          "cachedResultName": "Leads (select your spreadsheet)"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "leads"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "dedup_key": "={{ $('Normalize & validate').first().json.dedup_key }}",
+            "last_submission_id": "={{ $('Normalize & validate').first().json.submission_id }}",
+            "last_message": "={{ $('Normalize & validate').first().json.message }}",
+            "last_seen_at": "={{ $('Normalize & validate').first().json.received_at }}",
+            "delete_after": "={{ $('Normalize & validate').first().json.delete_after }}"
+          },
+          "matchingColumns": [
+            "dedup_key"
+          ],
+          "schema": [
+            {
+              "id": "dedup_key",
+              "displayName": "dedup_key",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "last_submission_id",
+              "displayName": "last_submission_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "last_message",
+              "displayName": "last_message",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "last_seen_at",
+              "displayName": "last_seen_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "delete_after",
+              "displayName": "delete_after",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {
+          "cellFormat": "RAW"
+        }
+      },
+      "id": "5546db80-4238-40c7-b0f4-1c507e7cf324",
+      "name": "Update known lead",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1200,
+        96
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{\"ok\": true}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "a5c8ef21-bbcd-48eb-b48a-b1224fb80fe7",
+      "name": "Respond 200 (known)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        1440,
+        96
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "",
+          "cachedResultName": "Leads (select your spreadsheet)"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "leads"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "client_id": "={{ $('Normalize & validate').first().json.client_id ?? \"\" }}",
+            "dedup_key": "={{ $('Normalize & validate').first().json.dedup_key ?? \"\" }}",
+            "submission_id": "={{ $('Normalize & validate').first().json.submission_id ?? \"\" }}",
+            "last_submission_id": "={{ $('Normalize & validate').first().json.submission_id ?? \"\" }}",
+            "name": "={{ $('Normalize & validate').first().json.name ?? \"\" }}",
+            "email": "={{ $('Normalize & validate').first().json.email ?? \"\" }}",
+            "phone": "={{ $('Normalize & validate').first().json.phone ?? \"\" }}",
+            "company": "={{ $('Normalize & validate').first().json.company ?? \"\" }}",
+            "message": "={{ $('Normalize & validate').first().json.message ?? \"\" }}",
+            "source_url": "={{ $('Normalize & validate').first().json.source_url ?? \"\" }}",
+            "utm_source": "={{ $('Normalize & validate').first().json.utm_source ?? \"\" }}",
+            "utm_medium": "={{ $('Normalize & validate').first().json.utm_medium ?? \"\" }}",
+            "utm_campaign": "={{ $('Normalize & validate').first().json.utm_campaign ?? \"\" }}",
+            "consent_marketing": "={{ $('Normalize & validate').first().json.consent_marketing ?? \"\" }}",
+            "consent_marketing_at": "={{ $('Normalize & validate').first().json.consent_marketing_at ?? \"\" }}",
+            "privacy_notice_version": "={{ $('Normalize & validate').first().json.privacy_notice_version ?? \"\" }}",
+            "status": "={{ $('Normalize & validate').first().json.status ?? \"\" }}",
+            "received_at": "={{ $('Normalize & validate').first().json.received_at ?? \"\" }}",
+            "last_seen_at": "={{ $('Normalize & validate').first().json.received_at ?? \"\" }}",
+            "delete_after": "={{ $('Normalize & validate').first().json.delete_after ?? \"\" }}"
+          },
+          "schema": [
+            {
+              "id": "client_id",
+              "displayName": "client_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "dedup_key",
+              "displayName": "dedup_key",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "submission_id",
+              "displayName": "submission_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "last_submission_id",
+              "displayName": "last_submission_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "name",
+              "displayName": "name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "email",
+              "displayName": "email",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "phone",
+              "displayName": "phone",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "company",
+              "displayName": "company",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "message",
+              "displayName": "message",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "last_message",
+              "displayName": "last_message",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "source_url",
+              "displayName": "source_url",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "utm_source",
+              "displayName": "utm_source",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "utm_medium",
+              "displayName": "utm_medium",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "utm_campaign",
+              "displayName": "utm_campaign",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "consent_marketing",
+              "displayName": "consent_marketing",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "consent_marketing_at",
+              "displayName": "consent_marketing_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "privacy_notice_version",
+              "displayName": "privacy_notice_version",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "received_at",
+              "displayName": "received_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "last_seen_at",
+              "displayName": "last_seen_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "delete_after",
+              "displayName": "delete_after",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {
+          "cellFormat": "RAW"
+        }
+      },
+      "id": "cd2406e2-a6d8-4f20-b401-417c78dd9c9c",
+      "name": "Append new lead",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1200,
+        304
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{\"ok\": true}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "a6b3e7a2-3675-4068-9593-57045d7123ca",
+      "name": "Respond 200 (new)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        1440,
+        304
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "<__PLACEHOLDER_VALUE__Telegram chat ID for alerts__>",
+        "text": "=New lead for {{ $('Normalize & validate').first().json.client_id }} at {{ $('Normalize & validate').first().json.received_at }} (UTC). Details only in the leads sheet.",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "bbfac4d7-633f-4c55-a847-94a66d688d01",
+      "name": "Notify: new lead (no PII)",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1680,
+        304
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.outcome }}",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              },
+              "rightValue": "spam"
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "c7dd1c61-1b96-47bd-a196-2fece033d238",
+      "name": "Spam?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        720,
+        496
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{\"ok\": true}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "70b2d1d1-8939-4d60-8a8f-f389d9c1bb77",
+      "name": "Respond 200 (silent, spam)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        960,
+        416
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: false, errors: $json.errors }) }}",
+        "options": {
+          "responseCode": 400
+        }
+      },
+      "id": "f31c49ca-f855-44e3-bd0b-2acfe9ff0293",
+      "name": "Respond 400 (invalid)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        960,
+        576
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Lead intake v1 (Google Sheets)\nAccept, clean, dedup, store, answer. No business decisions here.\n\n**Respond before alerting:** a Telegram outage then cannot make a visitor resubmit.\n**cellFormat RAW:** a name like =HYPERLINK(...) is stored as text, not run as a formula.\n**Known gap:** two requests within ~1 s can both miss the lookup and append twice.",
+        "height": 224,
+        "width": 640,
+        "color": 4
+      },
+      "id": "ab1f16ea-22e4-4ed1-b85d-f65f84818f66",
+      "name": "Sticky Note 83b134fd",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -32,
+        208
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Before activating\n1. Pick the spreadsheet in all Sheets nodes; tab `leads` with header row (see design doc)\n2. Credentials: Sheets + a dedicated Telegram bot\n3. Telegram chat ID + allowedOrigins\n4. Never sort the sheet in place: the purge deletes by row number. Use filter views.",
+        "height": 320,
+        "width": 1120,
+        "color": 3
+      },
+      "id": "c1f6c101-fa2c-4636-9e1b-c2fad1fe1505",
+      "name": "Sticky Note b9d8a007",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        688,
+        112
+      ]
+    }
+  ],
+  "connections": {
+    "Webhook: lead form": {
+      "main": [
+        [
+          {
+            "node": "Normalize & validate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize & validate": {
+      "main": [
+        [
+          {
+            "node": "Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Valid?": {
+      "main": [
+        [
+          {
+            "node": "Look up dedup_key",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Spam?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Look up dedup_key": {
+      "main": [
+        [
+          {
+            "node": "Known lead?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Known lead?": {
+      "main": [
+        [
+          {
+            "node": "Update known lead",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Append new lead",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update known lead": {
+      "main": [
+        [
+          {
+            "node": "Respond 200 (known)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Append new lead": {
+      "main": [
+        [
+          {
+            "node": "Respond 200 (new)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Respond 200 (new)": {
+      "main": [
+        [
+          {
+            "node": "Notify: new lead (no PII)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Spam?": {
+      "main": [
+        [
+          {
+            "node": "Respond 200 (silent, spam)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 400 (invalid)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "all",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "nodeGroups": []
+}

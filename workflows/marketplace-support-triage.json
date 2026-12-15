@@ -1,0 +1,583 @@
+{
+  "name": "Marketplace support and fraud triage (case study)",
+  "nodes": [
+    {
+      "parameters": {
+        "jsCode": "const msg = String($json.message || '').trim();\nconst lower = msg.toLowerCase();\nconst userId = String($json.user_id || '').trim();\nconst orderMatch = msg.match(/(?:TX|tx|ORDER|order|BESTELLUNG|bestellung)[-_ ]?[0-9]+/i) || msg.match(/[A-Z]{2,}-?[0-9]+/);\nconst offPlatformTerms = /(whatsapp|wa\\.hatsapp|paypal freunde|banküberweisung|telefonnummer|außerhalb der plattform|nicht in der app|per whatsapp|per telefon)/i;\nconst scamSignals = offPlatformTerms.test(lower) || /(bitte.*nicht.*in der app|bitte.*keine.*plattform|schicke.*nummer|schreib.*auf whatsapp)/i.test(lower);\nlet intent = 'POLICY_QUESTION';\nlet risk_score = 2;\nlet confidence = 0.7;\nif (scamSignals) {\n  risk_score += 5;\n  confidence = Math.min(0.99, confidence + 0.15);\n}\nif (/(sicher bezahlen|kaufschutz|bezahlen|rückerstattung|erstattung|zahlungsanweisungen)/i.test(lower)) {\n  intent = 'POLICY_QUESTION';\n}\nif (/(wo ist meine bestellung|bestellstatus|status meiner bestellung|lieferung|tracking|wo ist tx|track)/i.test(lower) || orderMatch) {\n  intent = 'ORDER_STATUS';\n  risk_score = Math.max(1, risk_score - 1);\n}\nif (scamSignals && (intent !== 'ORDER_STATUS' || risk_score >= 7)) {\n  intent = 'FRAUD_ALERT';\n}\nif (risk_score < 1) risk_score = 1;\nif (risk_score > 10) risk_score = 10;\nconst risk_band = risk_score >= 8 ? 'critical' : risk_score >= 6 ? 'high' : risk_score >= 4 ? 'medium' : 'low';\nconst route = intent === 'FRAUD_ALERT' ? 'fraud_escalation' : intent === 'ORDER_STATUS' ? 'order_lookup' : 'policy_knowledge';\nconst extracted_order_id = orderMatch ? String(orderMatch[0]).toUpperCase().replace(/ /g, '') : null;\nconst contains_off_platform_request = offPlatformTerms.test(lower) || /(paypal freunde|whatsapp|telefonnummer)/i.test(lower);\nconst requires_manual_review = risk_score >= 7 || intent === 'FRAUD_ALERT' || contains_off_platform_request;\nconst is_authenticated_session = userId.length > 0;\nconst case_id = `CASE_${(userId || 'ANON').slice(0, 6).toUpperCase()}_${Date.now().toString().slice(-6)}`;\nreturn [{ json: { ...$json, message: msg, user_id: userId, intent, risk_score, risk_band, route, confidence, contains_off_platform_request, extracted_order_id, requires_manual_review, is_authenticated_session, case_id } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -320,
+        0
+      ],
+      "id": "c513fa3b-e670-4e4a-b963-59c3fae4d7e5",
+      "name": "Intent & Risk Classifier"
+    },
+    {
+      "parameters": {
+        "jsCode": "const item = $input.first().json;\nconst route = item.requires_manual_review ? 'fraud_escalation' : item.intent === 'ORDER_STATUS' ? 'order_lookup' : 'policy_knowledge';\nreturn [{ json: { ...item, route } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -96,
+        0
+      ],
+      "id": "1167e37b-1448-488d-aed8-639c5b29f49d",
+      "name": "Resolve Final Route"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "combinator": "or",
+          "conditions": [
+            {
+              "id": "risk-high",
+              "leftValue": "={{ $json.risk_score }}",
+              "rightValue": 7,
+              "operator": {
+                "type": "number",
+                "operation": "largerEqual"
+              }
+            },
+            {
+              "id": "fraud-alert",
+              "leftValue": "={{ $json.intent }}",
+              "rightValue": "FRAUD_ALERT",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            },
+            {
+              "id": "manual-review-required",
+              "leftValue": "={{ $json.requires_manual_review }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true"
+              }
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        128,
+        0
+      ],
+      "id": "dce892ca-a5fc-4192-bd3c-97aeeba1e76c",
+      "name": "High-Risk Fraud?"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "combinator": "or",
+          "conditions": [
+            {
+              "id": "order-status-intent",
+              "leftValue": "={{ $json.intent }}",
+              "rightValue": "ORDER_STATUS",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            },
+            {
+              "id": "order-id-present",
+              "leftValue": "={{ $json.extracted_order_id }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty"
+              }
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        352,
+        96
+      ],
+      "id": "3fe09796-f554-440e-bf60-601512bebedc",
+      "name": "Order Status Request?"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "fraud-warning-response-text",
+              "name": "response_text",
+              "type": "string",
+              "value": "⚠️ Bitte zahle niemals außerhalb der Plattform. Keine WhatsApp-Nachrichten, keine PayPal-Freunde-Zahlung und keine Telefonnummernweitergabe. Wenn du unsicher bist, stoppe die Kommunikation und melde den Verkäufer."
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.3,
+      "position": [
+        352,
+        -192
+      ],
+      "id": "8f4a363e-5cfc-44c3-ab82-ac418210ac09",
+      "name": "Generate Fraud Warning"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "escalation-message",
+              "name": "escalation_message",
+              "type": "string",
+              "value": "={{\n  \"⚠️ HIGH-RISK TICKET ESCALATION\\nCase: \" + ($json.case_id || 'N/A') + \n  \"\\nUser: \" + ($json.user_id || 'unknown') + \n  \" | Risk Score: \" + $json.risk_score + \"/10 | Risk Band: \" + ($json.risk_band || 'unknown') + \n  \"\\nRoute: \" + ($json.route || 'unknown') + \n  \"\\nMessage: \\\"\" + $json.message + \"\\\"\" +\n  \"\\nAction required: [Approve Auto-Reply] | [Block Suspicious Seller]\"\n}}"
+            },
+            {
+              "id": "escalation-queue-status",
+              "name": "queue_status",
+              "type": "string",
+              "value": "escalated_to_human_ops"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.3,
+      "position": [
+        576,
+        -192
+      ],
+      "id": "d7d81b94-d53f-4401-b0ac-c10a59fd3f33",
+      "name": "Escalation Alert"
+    },
+    {
+      "parameters": {
+        "jsCode": "const item = $input.first().json;\nconst requestedAction = String(item.mock_approval_action || '').trim().toLowerCase();\nconst approvalValid = requestedAction === 'approved' || requestedAction === 'rejected';\nconst action = requestedAction === 'approved' ? 'approved' : 'rejected';\nreturn [{ json: { ...item, action, approval_valid: approvalValid } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        800,
+        -192
+      ],
+      "id": "30609d44-022a-4166-b598-257782d50908",
+      "name": "Mock Human Approval (test only)"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "approved",
+              "leftValue": "={{ $json.action }}",
+              "rightValue": "approved",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            },
+            {
+              "id": "approval-valid",
+              "leftValue": "={{ $json.approval_valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true"
+              }
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1024,
+        -192
+      ],
+      "id": "75da7cb0-7ce1-475d-b8ff-550fd036b5fa",
+      "name": "Approved?"
+    },
+    {
+      "parameters": {
+        "jsCode": "const item = $input.first().json;\nreturn [{ json: { test_result: item.response_text || item.final_response || item.message || 'done', approval_status: item.action || null } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1248,
+        0
+      ],
+      "id": "f5398765-32b4-48e3-8b49-dbe81ff8f89d",
+      "name": "Test Output"
+    },
+    {
+      "parameters": {
+        "jsCode": "const data = {\n  TX1001: { buyer_id: 'USR_01', seller_id: 'USR_02', item_title: 'iPhone 13 Pro', status: 'SHIPPED', tracking_number: 'DHL-987654321', escrow_amount: 450.00 },\n  TX1002: { buyer_id: 'USR_01', seller_id: 'USR_03', item_title: 'PlayStation 5', status: 'PAYMENT_PENDING', tracking_number: null, escrow_amount: 380.00 }\n};\nconst item = $input.first().json;\nconst requesterId = String(item.user_id || '').trim();\nconst orderId = String(item.extracted_order_id || '').toUpperCase();\nconst order = data[orderId] || null;\nconst authorized = Boolean(requesterId) && Boolean(order) && order.buyer_id === requesterId;\nreturn [{ json: { ...item, order_lookup: authorized ? order : null, order_found: Boolean(order), order_authorized: authorized, security_note: authorized ? 'Order check authorized by user session.' : 'Order access restricted: session mismatch or no matching order.' } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        800,
+        0
+      ],
+      "id": "29d5b90c-db30-4f17-98d3-045ace235c0f",
+      "name": "Order Lookup"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "order-final-response",
+              "name": "final_response",
+              "type": "string",
+              "value": "={{\n  !$json.order_authorized || !$json.order_lookup ? \n    'Ich konnte diese Bestellung nicht zuverlässig verifizieren. Bitte prüfe die Bestellnummer oder verbinde dich mit dem Kundenservice.' :\n    ('Deine Bestellung ' + $json.extracted_order_id + ' (' + $json.order_lookup.item_title + ') wurde ' + \n     ($json.order_lookup.status === 'SHIPPED' ? 'bereits verschickt. Die DHL-Sendungsnummer lautet: ' + $json.order_lookup.tracking_number : 'noch nicht bezahlt. Bitte verifiziere die Zahlung, bevor das Produkt versendet wird.'))\n}}"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.3,
+      "position": [
+        1024,
+        0
+      ],
+      "id": "dc95f65b-55ab-4b8d-a14d-8cb1907f450e",
+      "name": "Compose Order Response"
+    },
+    {
+      "parameters": {
+        "jsCode": "const item = $input.first().json;\nconst query = String(item.message || '').toLowerCase();\nconst documents = [\n  { source: 'sicher-bezahlen.md', keywords: ['sicher bezahlen', 'kaufschutz', 'bezahlen', 'zahlung', 'paypal freunde', 'banküberweisung', 'außerhalb der plattform'], text: 'Der Marktplatz schützt Käufe nur dann, wenn die Zahlung über das sichere Bezahlen-System der Plattform abgewickelt wurde. Zahlungen außerhalb der Plattform wie WhatsApp, PayPal Freunde oder direkte Banküberweisungen sind nicht durch den Käuferschutz abgesichert. Bei einer verdächtigen Anfrage: Kommunikation stoppen, Verkäufer melden, Nachrichten in der Plattform behalten und nur offizielle Kanäle nutzen.' },\n  { source: 'versand-und-lieferung.md', keywords: ['versand', 'lieferung', 'tracking', 'dhl', 'hermes', 'versandstatus'], text: 'Verkäufer müssen Versand und Lieferstatus in der Plattform dokumentieren. Zahlungen und Versanddetails dürfen nicht außerhalb der Plattform vereinbart werden. Kontaktversuche außerhalb des Marktplatzes sind ein hohes Betrugsrisiko und sollten der Sicherheit gemeldet werden.' },\n  { source: 'account-recovery-und-fraud-reporting.md', keywords: ['konto', 'einloggen', 'passwort', 'wiederherstellung', 'betrug', 'verdächtig', 'melden', 'support'], text: 'Wenn du dich nicht in dein Konto einloggen kannst, nutze die Passwort-Wiederherstellung aus dem offiziellen Ablauf. Verdächtige Nachrichten, unautorisierte Zahlungsanfragen oder Kontaktversuche außerhalb der Plattform sofort dem Support melden. Die Meldung sollte den betroffenen Benutzer, die Nachricht und den Verdachtsgrund enthalten.' }\n];\nconst retrieved = documents.map(doc => ({ ...doc, score: doc.keywords.reduce((score, keyword) => score + (query.includes(keyword) ? 1 : 0), 0) })).filter(doc => doc.score > 0).sort((a, b) => b.score - a.score).slice(0, 2);\nreturn [{ json: { ...item, policy_context: retrieved.map(doc => doc.text).join('\\n\\n'), policy_sources: retrieved.map(doc => doc.source), retrieval_status: retrieved.length > 0 ? 'matched' : 'no_match' } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        576,
+        192
+      ],
+      "id": "b0a88e81-9b1f-487f-ba81-670d219d4590",
+      "name": "Mock Policy Retriever"
+    },
+    {
+      "parameters": {
+        "jsCode": "const item = $input.first().json;\nconst content = item.message && typeof item.message === 'object' ? item.message.content : '';\nlet result = item;\nif (typeof content === 'string') {\n  try {\n    result = JSON.parse(content);\n  } catch {\n    result = item;\n  }\n}\nconst answer = String(result.answer || item.answer || '').trim();\nconst grounded = result.grounded === true || item.grounded === true;\nconst requiresHuman = result.requires_human === true || item.requires_human === true || !grounded;\nconst fallback = 'Dazu habe ich keine genaue Richtlinie gefunden. Ich verbinde dich mit dem Kundenservice.';\nreturn [{ json: { ...item, answer, grounded, requires_human: requiresHuman, final_response: answer && !requiresHuman ? answer : fallback } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1024,
+        192
+      ],
+      "id": "10669cc1-0f7e-4fa3-8ede-a991499677c5",
+      "name": "Compose Policy Response"
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -768,
+        0
+      ],
+      "id": "d9f6dd07-5080-4ab7-b27d-a9f9e69f6d02",
+      "name": "Manual Test Trigger"
+    },
+    {
+      "parameters": {
+        "jsCode": "const sample = {\n  \"message\": \"Wie funktioniert Sicher Bezahlen?\",\n  \"user_id\": \"USR_01\",\n  \"conversation_id\": \"TEST-POLICY-001\"\n};\nreturn [{ json: sample }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -544,
+        0
+      ],
+      "id": "092fb971-8866-42ac-9032-f2bcd1a6fa05",
+      "name": "Test Input (edit sample here)"
+    },
+    {
+      "parameters": {
+        "modelId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "gpt-4o-mini"
+        },
+        "responses": {
+          "values": [
+            {
+              "role": "system",
+              "content": "You are the marketplace customer service AI. Reply in German. The policy_context and policy_sources in the user message are the retrieved mock knowledge-base passages. Use only those passages as evidence. If policy_context is empty or does not support an answer, do not speculate; return a short human-support handoff. Return valid JSON with exactly these fields: {\"answer\": string, \"grounded\": boolean, \"requires_human\": boolean}. Set grounded to true only when the answer is directly supported by a retrieved passage."
+            },
+            {
+              "content": "={{ JSON.stringify({ message: $json.message, user_id: $json.user_id, intent: $json.intent, extracted_order_id: $json.extracted_order_id, risk_score: $json.risk_score, policy_context: $json.policy_context, policy_sources: $json.policy_sources }) }}"
+            }
+          ]
+        },
+        "builtInTools": {},
+        "options": {
+          "maxTokens": 1024
+        }
+      },
+      "id": "195897e2-b3df-4b47-a00f-5532ba79385f",
+      "name": "Customer Service AI Agent",
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 2.3,
+      "position": [
+        800,
+        192
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Adapter: maps the OpenAI node's Responses output to the fields the parser reads (text, message.content).\nreturn $input.all().map(({ json }) => {\n  const out = Array.isArray(json.output)\n    ? json.output.flatMap(o => (Array.isArray(o.content) ? o.content : [])).map(c => c.text ?? '').join('')\n    : '';\n  const text = out || json.text || json.message?.content || json.content || '';\n  return { json: { ...json, text, message: { role: 'assistant', content: text } } };\n});"
+      },
+      "id": "0206d200-1bcc-4309-8a83-0f83b0aec6bb",
+      "name": "Normalize AI Output",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        912,
+        304
+      ]
+    }
+  ],
+  "connections": {
+    "Intent & Risk Classifier": {
+      "main": [
+        [
+          {
+            "node": "Resolve Final Route",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Resolve Final Route": {
+      "main": [
+        [
+          {
+            "node": "High-Risk Fraud?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "High-Risk Fraud?": {
+      "main": [
+        [
+          {
+            "node": "Generate Fraud Warning",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Order Status Request?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Order Status Request?": {
+      "main": [
+        [
+          {
+            "node": "Order Lookup",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Mock Policy Retriever",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate Fraud Warning": {
+      "main": [
+        [
+          {
+            "node": "Escalation Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Escalation Alert": {
+      "main": [
+        [
+          {
+            "node": "Mock Human Approval (test only)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mock Human Approval (test only)": {
+      "main": [
+        [
+          {
+            "node": "Approved?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Approved?": {
+      "main": [
+        [
+          {
+            "node": "Test Output",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Test Output",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Order Lookup": {
+      "main": [
+        [
+          {
+            "node": "Compose Order Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compose Order Response": {
+      "main": [
+        [
+          {
+            "node": "Test Output",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compose Policy Response": {
+      "main": [
+        [
+          {
+            "node": "Test Output",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Manual Test Trigger": {
+      "main": [
+        [
+          {
+            "node": "Test Input (edit sample here)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Test Input (edit sample here)": {
+      "main": [
+        [
+          {
+            "node": "Intent & Risk Classifier",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mock Policy Retriever": {
+      "main": [
+        [
+          {
+            "node": "Customer Service AI Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Customer Service AI Agent": {
+      "main": [
+        [
+          {
+            "node": "Normalize AI Output",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize AI Output": {
+      "main": [
+        [
+          {
+            "node": "Compose Policy Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "nodeGroups": []
+}

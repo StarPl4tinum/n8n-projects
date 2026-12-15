@@ -1,0 +1,220 @@
+{
+  "name": "De-listing follow-up",
+  "nodes": [
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -448,
+        -16
+      ],
+      "id": "6b7d2fad-ac84-4e8e-bbcb-a384d7617bce",
+      "name": "When clicking ‘Execute workflow’"
+    },
+    {
+      "parameters": {
+        "jsCode": "return [{\n  json: {\n    PortalListings: [\n      { kunde_id: \"CUST0001\", produkt_id: \"PRD-A004\", snapshot_31_08: true, snapshot_07_09: false },\n      { kunde_id: \"CUST0002\", produkt_id: \"PRD-B009\", snapshot_31_08: true, snapshot_07_09: false },\n      { kunde_id: \"CUST0003\", produkt_id: \"PRD-B005\", snapshot_31_08: true, snapshot_07_09: false },\n      { kunde_id: \"CUST0005\", produkt_id: \"PRD-C002\", snapshot_31_08: true, snapshot_07_09: false },\n      { kunde_id: \"CUST0007\", produkt_id: \"PRD-B003\", snapshot_31_08: true, snapshot_07_09: false },\n      { kunde_id: \"CUST0010\", produkt_id: \"PRD-A012\", snapshot_31_08: true, snapshot_07_09: false },\n      { kunde_id: \"CUST0011\", produkt_id: \"PRD-B005\", snapshot_31_08: true, snapshot_07_09: false },\n      { kunde_id: \"CUST0012\", produkt_id: \"PRD-A012\", snapshot_31_08: true, snapshot_07_09: false },\n      { kunde_id: \"CUST9999\", produkt_id: \"PRD-B005\", snapshot_31_08: true, snapshot_07_09: false }\n    ],\n    Kundenstamm: [\n      { kunde_id: \"CUST0001\", kunde_name: \"Apotheke A\", status: \"Active\", sales_rep_email: \"rep1@example.com\" },\n      { kunde_id: \"CUST0002\", kunde_name: \"Apotheke B\", status: \"Active\", sales_rep_email: \"rep2@example.com\" },\n      { kunde_id: \"CUST0003\", kunde_name: \"Apotheke C\", status: \"Active\", sales_rep_email: \"rep1@example.com\" },\n      { kunde_id: \"CUST0005\", kunde_name: \"Apotheke E\", status: \"Active\", sales_rep_email: \"rep3@example.com\" },\n      { kunde_id: \"CUST0007\", kunde_name: \"Apotheke G\", status: \"Inactive\", sales_rep_email: \"rep3@example.com\" },\n      { kunde_id: \"CUST0010\", kunde_name: \"Apotheke J\", status: \"Active\", sales_rep_email: \"rep1@example.com\" },\n      { kunde_id: \"CUST0011\", kunde_name: \"Apotheke K\", status: \"Active\", sales_rep_email: \"rep2@example.com\" },\n      { kunde_id: \"CUST0012\", kunde_name: \"Apotheke L\", status: \"Active\", sales_rep_email: \"rep2@example.com\" }\n    ],\n    Lagerbestand: [\n      { produkt_id: \"PRD-A004\", Core: \"Core\", bestand_gramm: 56400 },\n      { produkt_id: \"PRD-B009\", Core: \"Core\", bestand_gramm: 233991 },\n      { produkt_id: \"PRD-B005\", Core: \"Core\", bestand_gramm: 210792 },\n      { produkt_id: \"PRD-C002\", Core: \"Core\", bestand_gramm: 0 },\n      { produkt_id: \"PRD-B003\", Core: \"Core\", bestand_gramm: 79892 },\n      { produkt_id: \"PRD-A012\", Core: \"Core\", bestand_gramm: 1600 }\n    ],\n    Bestellhistorie: [\n      { kunde_id: \"CUST0001\", produkt_id: \"PRD-A004\", typ: \"Sales Invoice\", menge_gramm: 1000, bestelldatum: \"2026-08-01\" },\n      { kunde_id: \"CUST0002\", produkt_id: \"PRD-B009\", typ: \"Sales Invoice\", menge_gramm: 2500, bestelldatum: \"2026-08-10\" },\n      { kunde_id: \"CUST0003\", produkt_id: \"PRD-B005\", typ: \"Sales Invoice\", menge_gramm: 500, bestelldatum: \"2026-08-15\" },\n      { kunde_id: \"CUST0005\", produkt_id: \"PRD-C002\", typ: \"Sales Invoice\", menge_gramm: 1500, bestelldatum: \"2026-08-05\" },\n      { kunde_id: \"CUST0007\", produkt_id: \"PRD-B003\", typ: \"Sales Invoice\", menge_gramm: 2000, bestelldatum: \"2026-08-12\" },\n      { kunde_id: \"CUST0010\", produkt_id: \"PRD-A012\", typ: \"Sales Invoice\", menge_gramm: 2500, bestelldatum: \"2026-08-18\" },\n      { kunde_id: \"CUST0011\", produkt_id: \"PRD-B005\", typ: \"Sales Invoice\", menge_gramm: 1200, bestelldatum: \"2026-08-20\" },\n      { kunde_id: \"CUST0012\", produkt_id: \"PRD-A012\", typ: \"Sales Invoice\", menge_gramm: 2500, bestelldatum: \"2026-08-22\" }\n    ]\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -224,
+        -16
+      ],
+      "id": "49e4fe22-a669-4bff-aad7-5bc5c397395f",
+      "name": "1.1 Testdaten bereitstellen"
+    },
+    {
+      "parameters": {
+        "jsCode": "const inputData = $input.all()[0].json;\nconst kundenstamm = inputData.Kundenstamm;\nconst lagerbestand = inputData.Lagerbestand;\nconst bestellhistorie = inputData.Bestellhistorie;\nconst portalListings = inputData.PortalListings;\n\nlet listeA = [];\nlet listeB = [];\n\n// 1. De-Listings identifizieren (31.08. = true, 07.09. = false)\nconst delistedItems = portalListings.filter(item => {\n  return item.snapshot_31_08 === true && item.snapshot_07_09 === false;\n});\n\n// 2. Regelbasierte Prüfung\nfor (const item of delistedItems) {\n  const kundeId = item.kunde_id;\n  const produktId = item.produkt_id;\n\n  const kunde = kundenstamm.find(k => k.kunde_id === kundeId);\n  if (!kunde) {\n    listeB.push({ kunde_id: kundeId, produkt_id: produktId, ausgesteuert_weil: \"Unbekannter Kunde (Kein CRM-Eintrag)\" });\n    continue;\n  }\n\n  if (kunde.status !== 'Active') {\n    listeB.push({ kunde_id: kundeId, produkt_id: produktId, ausgesteuert_weil: `Inaktiver Kunde (${kunde.status})` });\n    continue;\n  }\n\n  const produkt = lagerbestand.find(p => p.produkt_id === produktId);\n  if (!produkt) {\n    listeB.push({ kunde_id: kundeId, produkt_id: produktId, ausgesteuert_weil: \"Produkt nicht im Lagerstamm\" });\n    continue;\n  }\n\n  if (produkt.Core !== 'Core') {\n    listeB.push({ kunde_id: kundeId, produkt_id: produktId, ausgesteuert_weil: \"Kein Core-Produkt\" });\n    continue;\n  }\n\n  const orders = bestellhistorie.filter(b => b.kunde_id === kundeId && b.produkt_id === produktId);\n  const salesOrders = orders.filter(b => b.typ === 'Sales Invoice').sort((a, b) => new Date(b.bestelldatum) - new Date(a.bestelldatum));\n  const creditNotes = orders.filter(b => b.typ === 'Credit Note');\n  const lastOrderQty = salesOrders.length > 0 ? salesOrders[0].menge_gramm : 0;\n\n  if (produkt.bestand_gramm === 0) {\n    listeB.push({ kunde_id: kundeId, produkt_id: produktId, ausgesteuert_weil: \"Nullbestand im Lager\" });\n  } else if (creditNotes.length > 0) {\n    listeB.push({ kunde_id: kundeId, produkt_id: produktId, ausgesteuert_weil: \"Retoure/Gutschrift in Historie\" });\n  } else if (produkt.bestand_gramm < lastOrderQty) {\n    listeB.push({ kunde_id: kundeId, produkt_id: produktId, ausgesteuert_weil: `Unzureichender Bestand (${produkt.bestand_gramm}g < ${lastOrderQty}g Bedarf)` });\n  } else {\n    listeA.push({\n      kunde_id: kundeId,\n      kunde_name: kunde.kunde_name,\n      produkt_id: produktId,\n      sales_rep_email: kunde.sales_rep_email,\n      empfohlene_menge: lastOrderQty,\n      begruendung: `De-Listing erkannt. Vorgeschlagene Menge: ${lastOrderQty}g. Bestand ausreichend.`\n    });\n  }\n}\n\nreturn [{ json: { liste_a: listeA, liste_b: listeB } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        -16
+      ],
+      "id": "58572cb9-e03c-4f0c-89fc-6d48089897df",
+      "name": "2.1 Filtern & Kategorisieren"
+    },
+    {
+      "parameters": {
+        "fieldToSplitOut": "liste_a",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "position": [
+        224,
+        -96
+      ],
+      "id": "9a751100-4281-4178-8541-75ae8312a031",
+      "name": "3.1 Items aufteilen (Liste A)"
+    },
+    {
+      "parameters": {
+        "fieldToSplitOut": "liste_b",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "position": [
+        224,
+        96
+      ],
+      "id": "b52bd224-c6ca-4be1-8524-d483968a6d77",
+      "name": "3.2 Items aufteilen (Liste B)"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "d55d58c5-27af-4c1d-aea3-dc7010ce0da1",
+              "name": "An_Sales_Rep",
+              "value": "={{ $json.sales_rep_email }}",
+              "type": "string"
+            },
+            {
+              "id": "87964fe0-0f8f-4b66-aa6d-9c7ecfe6d117",
+              "name": "Betreff",
+              "value": "=[Sales Opportunity] De-Listing erkannt für {{ $json.kunde_name }}",
+              "type": "string"
+            },
+            {
+              "id": "a280a561-a007-4164-a593-79d0d7ba4b60",
+              "name": "E_Mail_Inhalt",
+              "value": "=Hallo Team,\n\nfür den Kunden {{ $json.kunde_name }} (ID: {{ $json.kunde_id }}) wurde ein De-Listing für Produkt {{ $json.produkt_id }} erkannt.\n\nEmpfohlene Nachfass-Menge: {{ $json.empfohlene_menge }}g.\nBegründung: {{ $json.begruendung }}\n\nBitte im CRM nachfassen.",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        448,
+        -96
+      ],
+      "id": "59380fbe-2689-422a-b5c8-b8ed0116c9f1",
+      "name": "4.1 E-Mail-Outreach an Sales Team generieren"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "7ea09c99-4349-415a-bd52-8b51f6e0416b",
+              "name": "Kunden_ID",
+              "value": "={{ $json.kunde_id }}",
+              "type": "string"
+            },
+            {
+              "id": "08a099e9-65d6-42a3-a853-4329985ad8a5",
+              "name": "Produkt_ID",
+              "value": "={{ $json.produkt_id }}",
+              "type": "string"
+            },
+            {
+              "id": "ed3ffdcf-98a9-483f-ab71-5dd8abe1db17",
+              "name": "Aussteuerungsgrund",
+              "value": "={{ $json.ausgesteuert_weil }}",
+              "type": "string"
+            },
+            {
+              "id": "06af1e4e-eb68-4da3-abf5-34a1ee0af9ab",
+              "name": "Status",
+              "value": "Ausgesteuert / Audit Log",
+              "type": "string"
+            },
+            {
+              "id": "f42c80ef-067c-4109-a03a-b26557c2859f",
+              "name": "Zeitstempel",
+              "value": "={{ $now.format('yyyy-MM-dd HH:mm:ss') }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        448,
+        96
+      ],
+      "id": "f5508160-fcdf-47ed-a7f7-e594a97461cc",
+      "name": "4.2 Audit-Log aufbereiten"
+    }
+  ],
+  "connections": {
+    "When clicking ‘Execute workflow’": {
+      "main": [
+        [
+          {
+            "node": "1.1 Testdaten bereitstellen",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "1.1 Testdaten bereitstellen": {
+      "main": [
+        [
+          {
+            "node": "2.1 Filtern & Kategorisieren",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "2.1 Filtern & Kategorisieren": {
+      "main": [
+        [
+          {
+            "node": "3.1 Items aufteilen (Liste A)",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "3.2 Items aufteilen (Liste B)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "3.1 Items aufteilen (Liste A)": {
+      "main": [
+        [
+          {
+            "node": "4.1 E-Mail-Outreach an Sales Team generieren",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "3.2 Items aufteilen (Liste B)": {
+      "main": [
+        [
+          {
+            "node": "4.2 Audit-Log aufbereiten",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "nodeGroups": []
+}

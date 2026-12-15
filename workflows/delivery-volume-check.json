@@ -1,0 +1,297 @@
+{
+  "name": "Delivery volume check",
+  "nodes": [
+    {
+      "parameters": {
+        "jsCode": "const input = $json.body ?? $json;\nconst expectedVolumeKg = Number(input.expected_volume_kg);\nconst actualVolumeKg = Number(input.actual_volume_kg);\n\nif (!Number.isFinite(expectedVolumeKg) || expectedVolumeKg <= 0 || !Number.isFinite(actualVolumeKg)) {\n  throw new Error('expected_volume_kg must be greater than zero and actual_volume_kg must be numeric');\n}\n\nconst varianceKg = actualVolumeKg - expectedVolumeKg;\nconst variancePercentage = (varianceKg / expectedVolumeKg) * 100;\n\nreturn [{\n  json: {\n    ...$json,\n    ...input,\n    variance_kg: varianceKg,\n    variance_percentage: variancePercentage,\n    is_shortage: variancePercentage < -10,\n    risk_level: variancePercentage < -25 ? 'CRITICAL' : variancePercentage < -10 ? 'HIGH' : 'LOW'\n  }\n}];"
+      },
+      "id": "a30c63b7-b1c2-476e-9eca-aebc384f20a6",
+      "name": "Calculate Volume Variance & Risk",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -64,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "is-shortage-true",
+              "operator": {
+                "type": "number",
+                "operation": "lt"
+              },
+              "leftValue": "={{ Number($json.variance_percentage) }}",
+              "rightValue": -10
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "dc87de6c-0e98-4dbb-baf9-88a432791d83",
+      "name": "Is Volume Shortage Over 10%?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        160,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "modelId": {
+          "mode": "id",
+          "value": "gpt-4o-mini"
+        },
+        "responses": {
+          "values": [
+            {
+              "content": "Analyze the harvest shortage for the grower and batch below. Return exactly a 2-sentence risk mitigation recommendation. Be concise and operational.\n\n={{ JSON.stringify($json) }}"
+            }
+          ]
+        },
+        "builtInTools": {},
+        "options": {}
+      },
+      "id": "896ce12b-91c1-4a51-88fa-711eebc6829f",
+      "name": "AI Generate Risk Mitigation Brief",
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 2.3,
+      "position": [
+        384,
+        -96
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "alert-payload-type",
+              "name": "payloadType",
+              "type": "string",
+              "value": "Supply Chain Risk Alert"
+            },
+            {
+              "id": "alert-risk-level",
+              "name": "riskLevel",
+              "type": "string",
+              "value": "={{ $('Calculate Volume Variance & Risk').item.json.risk_level }}"
+            },
+            {
+              "id": "alert-grower-name",
+              "name": "growerName",
+              "type": "string",
+              "value": "={{ $('Calculate Volume Variance & Risk').item.json.grower_name ?? $('Calculate Volume Variance & Risk').item.json.growerName }}"
+            },
+            {
+              "id": "alert-variance-percentage",
+              "name": "variancePercentage",
+              "type": "number",
+              "value": "={{ $('Calculate Volume Variance & Risk').item.json.variance_percentage }}"
+            },
+            {
+              "id": "alert-ai-brief",
+              "name": "aiMitigationBrief",
+              "type": "string",
+              "value": "={{ $json.output?.[0]?.content?.[0]?.text ?? '' }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "06ee06bb-ad4b-4b88-8330-902100c0f5c9",
+      "name": "Prepare High-Priority Alert",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        736,
+        -96
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "erp-payload-type",
+              "name": "payloadType",
+              "type": "string",
+              "value": "Business Central ERP Schedule Update"
+            },
+            {
+              "id": "erp-status",
+              "name": "status",
+              "type": "string",
+              "value": "Volume within acceptable range (+/- 10%)"
+            },
+            {
+              "id": "erp-batch-id",
+              "name": "batchId",
+              "type": "string",
+              "value": "={{ $json.batch_id ?? $json.batchId }}"
+            },
+            {
+              "id": "erp-confirmed-volume",
+              "name": "confirmedVolumeKg",
+              "type": "number",
+              "value": "={{ $json.actual_volume_kg }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "f6174dd8-56ee-42b0-b670-0e9f5fb33d8c",
+      "name": "Prepare ERP Schedule Confirmation",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        448,
+        96
+      ]
+    },
+    {
+      "parameters": {
+        "formTitle": "Supply Chain Volume Report",
+        "formDescription": "Upload a grower volume report PDF.",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "Grower Volume Report (PDF)",
+              "fieldType": "file",
+              "requiredField": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.formTrigger",
+      "typeVersion": 2.6,
+      "position": [
+        -736,
+        0
+      ],
+      "id": "200bd3e0-adb9-4704-b6e8-f08d59719e65",
+      "name": "On form submission"
+    },
+    {
+      "parameters": {
+        "operation": "pdf",
+        "binaryPropertyName": "={{ Object.keys($binary)[0] }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1.1,
+      "position": [
+        -512,
+        0
+      ],
+      "id": "6e5579ef-68a8-4932-9888-3fed2b2c1fb5",
+      "name": "Extract from File"
+    },
+    {
+      "parameters": {
+        "jsCode": "const text = String($json.text ?? '');\n\nfunction extractNumber(label) {\n  const match = text.match(\n    new RegExp(`${label}[^\\\\d-]*([\\\\d.,]+)\\\\s*kg`, 'i')\n  );\n\n  if (!match) {\n    throw new Error(`Could not find ${label} in PDF text: ${text}`);\n  }\n\n  const normalized = match[1].replace(',', '.');\n  const value = Number(normalized);\n\n  if (!Number.isFinite(value)) {\n    throw new Error(`Invalid ${label} value: ${match[1]}`);\n  }\n\n  return value;\n}\n\nconst growerMatch = text.match(/Grower:\\s*(.+)/i);\nconst batchMatch = text.match(/Batch ID:\\s*(.+)/i);\n\nreturn [{\n  json: {\n    grower_name: growerMatch?.[1]?.trim() ?? null,\n    batch_id: batchMatch?.[1]?.trim() ?? null,\n    expected_volume_kg: extractNumber('Expected volume'),\n    actual_volume_kg: extractNumber('Actual volume')\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -288,
+        0
+      ],
+      "id": "8232688d-e1e4-45bf-a35a-a048bd5b7fe5",
+      "name": "Extract Volume Fields from PDF"
+    }
+  ],
+  "connections": {
+    "Calculate Volume Variance & Risk": {
+      "main": [
+        [
+          {
+            "node": "Is Volume Shortage Over 10%?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Volume Shortage Over 10%?": {
+      "main": [
+        [
+          {
+            "node": "AI Generate Risk Mitigation Brief",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Prepare ERP Schedule Confirmation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Generate Risk Mitigation Brief": {
+      "main": [
+        [
+          {
+            "node": "Prepare High-Priority Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "On form submission": {
+      "main": [
+        [
+          {
+            "node": "Extract from File",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract from File": {
+      "main": [
+        [
+          {
+            "node": "Extract Volume Fields from PDF",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Volume Fields from PDF": {
+      "main": [
+        [
+          {
+            "node": "Calculate Volume Variance & Risk",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "nodeGroups": []
+}

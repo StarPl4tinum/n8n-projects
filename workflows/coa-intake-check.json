@@ -1,0 +1,384 @@
+{
+  "name": "Certificate of Analysis (CoA) check",
+  "nodes": [
+    {
+      "parameters": {
+        "jsCode": "const rawValue = $json.text ?? $json.message?.content ?? $json.content ?? '';\nconst rawText = String(rawValue)\n  .replace(/^```json\\s*/i, '')\n  .replace(/^```\\s*/i, '')\n  .replace(/\\s*```$/i, '')\n  .trim();\n\ntry {\n  const parsed = JSON.parse(rawText);\n\n  const requiredFields = ['thc', 'cbd', 'moisture', 'quality_failed'];\n  const hasAllFields = requiredFields.every((field) =>\n    Object.prototype.hasOwnProperty.call(parsed, field)\n  );\n\n  const hasMissingMetrics =\n    parsed.thc === null ||\n    parsed.cbd === null ||\n    parsed.moisture === null ||\n    typeof parsed.quality_failed !== 'boolean';\n\n  if (!hasAllFields || hasMissingMetrics) {\n    return [{\n      json: {\n        ...parsed,\n        parse_error: true,\n        manual_review_required: true,\n        review_reason: 'One or more required quality metrics are missing or invalid.'\n      }\n    }];\n  }\n\n  return [{\n    json: {\n      ...parsed,\n      parse_error: false,\n      manual_review_required: false\n    }\n  }];\n} catch (error) {\n  return [{\n    json: {\n      raw_response: rawText,\n      parse_error: true,\n      parse_error_message: error.message,\n      manual_review_required: true\n    }\n  }];\n}"
+      },
+      "id": "45dca342-3d9f-4126-9406-7c3bd488a8a2",
+      "name": "Validate AI Analysis",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -16,
+        48
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "parse-error-false",
+              "operator": {
+                "name": "filter.operator.boolean.false",
+                "type": "boolean",
+                "operation": "false"
+              },
+              "leftValue": "={{ $json.parse_error }}",
+              "rightValue": true
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "d747c594-4477-4800-9b2a-e44ae9162c8c",
+      "name": "Was Analysis Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        208,
+        48
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "combinator": "or",
+          "conditions": [
+            {
+              "id": "moisture-over-limit",
+              "operator": {
+                "name": "filter.operator.number.greaterThan",
+                "type": "number",
+                "operation": "gt"
+              },
+              "leftValue": "={{ $json.moisture ?? 0 }}",
+              "rightValue": 10
+            },
+            {
+              "id": "quality-failed",
+              "operator": {
+                "name": "filter.operator.boolean.true",
+                "type": "boolean",
+                "operation": "true"
+              },
+              "leftValue": "={{ $json.quality_failed }}",
+              "rightValue": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "78e04b4e-d533-4ef1-b81b-81b29ca7888c",
+      "name": "Does Quality Require Action?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        432,
+        -48
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "complaint-batch-id",
+              "name": "payloadType",
+              "type": "string",
+              "value": "Vendor Complaint"
+            },
+            {
+              "id": "batchReport",
+              "name": "batchReport",
+              "type": "object",
+              "value": "={{ $json }}"
+            },
+            {
+              "id": "reason",
+              "name": "reason",
+              "type": "string",
+              "value": "={{ [$json.moisture > 10 ? \"Moisture above 10%\" : null, $json.quality_failed ? \"Quality failed\" : null].filter(Boolean).join(\" & \") }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "1e51880d-2c73-4273-8435-564ce2df5066",
+      "name": "Prepare Supplier Complaint",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        656,
+        -144
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "receipt-type",
+              "name": "payloadType",
+              "type": "string",
+              "value": "Business Central ERP Inbound Receipt"
+            },
+            {
+              "id": "batchReport",
+              "name": "batchReport",
+              "type": "object",
+              "value": "={{ $json }}"
+            },
+            {
+              "id": "receiptStatus",
+              "name": "receiptStatus",
+              "type": "string",
+              "value": "Ready for inbound receipt"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "7b08c6ff-d1a8-4ee3-8bc8-14791307e09c",
+      "name": "Prepare ERP Inbound Receipt",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        656,
+        48
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "manual-review-type",
+              "name": "payloadType",
+              "type": "string",
+              "value": "Manual Review Required"
+            },
+            {
+              "id": "manual-review-reason",
+              "name": "reviewReason",
+              "type": "string",
+              "value": "The OpenAI response could not be parsed as JSON."
+            },
+            {
+              "id": "manual-review-response",
+              "name": "rawResponse",
+              "type": "string",
+              "value": "={{ $json.raw_response }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "f91af150-1aab-477d-a8a3-8b3a5c016c84",
+      "name": "Route to Manual Review",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        432,
+        144
+      ]
+    },
+    {
+      "parameters": {
+        "formTitle": "Operations Automation Portal",
+        "formDescription": "Upload files securely for automated ledger ingestion.",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "Select Document (PDF)",
+              "fieldType": "file",
+              "requiredField": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.formTrigger",
+      "typeVersion": 2.6,
+      "position": [
+        -656,
+        48
+      ],
+      "id": "dd6ead9a-bbc7-4c6f-a686-2abd502e2c95",
+      "name": "On form submission"
+    },
+    {
+      "parameters": {
+        "operation": "pdf",
+        "binaryPropertyName": "={{ Object.keys($binary)[0] }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1.1,
+      "position": [
+        -432,
+        48
+      ],
+      "id": "8597b042-3d09-419f-a706-c0d8d28eda5c",
+      "name": "Extract from File"
+    },
+    {
+      "parameters": {
+        "modelId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "gpt-4o-mini"
+        },
+        "responses": {
+          "values": [
+            {
+              "role": "system",
+              "content": "You are a laboratory certificate-of-analysis triage assistant. Extract THC, CBD, and moisture levels from the incoming batch report. Also determine whether quality failed. Return ONLY valid JSON with exactly these fields: {\"thc\": number|null, \"cbd\": number|null, \"moisture\": number|null, \"quality_failed\": boolean}. Use percentage values as numbers, without the percent sign. Set quality_failed to true when the report explicitly indicates a failed, rejected, or non-conforming quality result."
+            },
+            {
+              "content": "={{ $json.text }}"
+            }
+          ]
+        },
+        "builtInTools": {},
+        "options": {
+          "maxTokens": 1024
+        }
+      },
+      "id": "b3f72988-89df-4eb3-a374-15d0f47b774c",
+      "name": "AI Extract Quality Metrics",
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 2.3,
+      "position": [
+        -240,
+        48
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Adapter: maps the OpenAI node's Responses output to the fields the parser reads (text, message.content).\nreturn $input.all().map(({ json }) => {\n  const out = Array.isArray(json.output)\n    ? json.output.flatMap(o => (Array.isArray(o.content) ? o.content : [])).map(c => c.text ?? '').join('')\n    : '';\n  const text = out || json.text || json.message?.content || json.content || '';\n  return { json: { ...json, text, message: { role: 'assistant', content: text } } };\n});"
+      },
+      "id": "8bab6a3b-d534-4259-bb7e-d3e7e8797686",
+      "name": "Normalize AI Output",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -128,
+        160
+      ]
+    }
+  ],
+  "connections": {
+    "Validate AI Analysis": {
+      "main": [
+        [
+          {
+            "node": "Was Analysis Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Was Analysis Valid?": {
+      "main": [
+        [
+          {
+            "node": "Does Quality Require Action?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Route to Manual Review",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Does Quality Require Action?": {
+      "main": [
+        [
+          {
+            "node": "Prepare Supplier Complaint",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Prepare ERP Inbound Receipt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "On form submission": {
+      "main": [
+        [
+          {
+            "node": "Extract from File",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract from File": {
+      "main": [
+        [
+          {
+            "node": "AI Extract Quality Metrics",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Extract Quality Metrics": {
+      "main": [
+        [
+          {
+            "node": "Normalize AI Output",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize AI Output": {
+      "main": [
+        [
+          {
+            "node": "Validate AI Analysis",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "nodeGroups": []
+}
