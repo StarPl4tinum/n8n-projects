@@ -21,6 +21,7 @@ Some of these are a few weeks older than others, and I'd build them differently 
 1. In n8n: **Workflows → Import from file**, then pick a JSON file from `workflows/`.
 2. Add your own credentials (Google Sheets, Telegram, OpenAI). The files don't contain any.
 3. Replace the placeholders, e.g. spreadsheet, Telegram chat ID and allowed website origin.
+4. For the lead workflows: in the settings of `lead-intake` and `lead-retention-purge`, set **Error workflow** to the imported `lead-error-alerts`. That link points to an internal ID, so it doesn't survive the export.
 
 ---
 
