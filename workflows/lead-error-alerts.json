@@ -1,0 +1,93 @@
+{
+  "name": "Lead error alerts",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "7712488b-db9f-4dd8-80b0-c6bd55ec020b",
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Builds an alert WITHOUT personal data: error texts can contain emails or names, so redact and truncate.\nconst e = $input.first().json;\nconst ex = e.execution || {};\nconst esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nconst redact = s => String(s || '').replace(/[^\\s@]+@[^\\s@]+/g, '[email]').replace(/\\+?\\d[\\d\\s\\/-]{6,}\\d/g, '[number]').slice(0, 300);\nconst text = [\n  '<b>n8n error</b>',\n  'Workflow: ' + esc(e.workflow && e.workflow.name),\n  'Node: ' + esc(ex.lastNodeExecuted || 'unknown (trigger?)'),\n  'Execution: ' + esc(ex.url || ex.id || 'not saved'),\n  'Error: ' + esc(redact(ex.error && ex.error.message))\n].join('\\n');\nreturn [{ json: { text: text } }];\n"
+      },
+      "id": "6be80caa-6386-40ce-9804-772b42badc11",
+      "name": "Build safe alert",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "<__PLACEHOLDER_VALUE__Telegram chat ID for alerts__>",
+        "text": "={{ $json.text }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "ea17ee08-0aab-4988-9ce5-20b19f8f7de5",
+      "name": "Send alert",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        480,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Error alerts\nCalled by every workflow that names this as its error workflow. Redacts emails and phone-like numbers: error messages can echo input data.",
+        "height": 224,
+        "width": 400,
+        "color": 3
+      },
+      "id": "1258b799-04ab-4bc4-8eac-2e289be87795",
+      "name": "Sticky Note e6341d53",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        208,
+        -128
+      ]
+    }
+  ],
+  "connections": {
+    "Error Trigger": {
+      "main": [
+        [
+          {
+            "node": "Build safe alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build safe alert": {
+      "main": [
+        [
+          {
+            "node": "Send alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "nodeGroups": []
+}

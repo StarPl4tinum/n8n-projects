@@ -1,0 +1,253 @@
+{
+  "name": "Lead retention purge",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "triggerAtHour": 3
+            }
+          ]
+        }
+      },
+      "id": "c320c897-c1a7-4aa3-8ef2-cef879341854",
+      "name": "Daily 03:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.4,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "",
+          "cachedResultName": "Leads (select your spreadsheet)"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "leads"
+        },
+        "options": {}
+      },
+      "id": "d0172cd7-7ea8-4eed-a1a0-aeb17d9f7617",
+      "name": "Read all leads",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        240,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// DRY_RUN = true: report only, delete nothing. Set to false only after a dry run listed exactly the rows you expected.\nconst DRY_RUN = true;\nconst now = Date.now();\n\nconst rows = $input.all().map(i => i.json).filter(r => r.row_number);\n// Rows without a readable delete_after would silently never be deleted: count them so the report shows the hole.\nconst invalidDates = rows.filter(r => !r.delete_after || isNaN(Date.parse(r.delete_after))).length;\nconst expired = rows\n  .filter(r => r.delete_after && !isNaN(Date.parse(r.delete_after)) && Date.parse(r.delete_after) < now)\n  // Descending: deleting row 7 shifts rows 8+ up by one; going bottom-up keeps every remaining row_number valid.\n  .sort((a, b) => b.row_number - a.row_number);\n\nif (expired.length === 0) {\n  return [{ json: { row_number: null, dry_run: DRY_RUN, count: 0, invalid_dates: invalidDates } }];\n}\nreturn expired.map(r => ({ json: { row_number: r.row_number, dry_run: DRY_RUN, count: expired.length, invalid_dates: invalidDates } }));\n"
+      },
+      "id": "586a3858-dafb-4c65-8e21-9b8ac6f74453",
+      "name": "Find expired rows (bottom-up)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.dry_run }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "false",
+                "singleValue": true
+              },
+              "rightValue": ""
+            },
+            {
+              "leftValue": "={{ $json.row_number ?? \"\" }}",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              },
+              "rightValue": ""
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "0bcbd0b2-238f-4ed3-841d-dbd5d9f80a2a",
+      "name": "Live and something to delete?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        720,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "delete",
+        "documentId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "",
+          "cachedResultName": "Leads (select your spreadsheet)"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "leads"
+        },
+        "startIndex": "={{ $json.row_number }}"
+      },
+      "id": "ae89eba2-0725-48aa-9064-0c31f2baaa0a",
+      "name": "Delete row",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        960,
+        -96
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "<__PLACEHOLDER_VALUE__Telegram chat ID for alerts__>",
+        "text": "=Retention purge ({{ $('Find expired rows (bottom-up)').first().json.dry_run ? 'DRY RUN, nothing deleted' : 'live' }}): {{ $('Find expired rows (bottom-up)').first().json.count }} expired row(s). Rows with unreadable delete_after: {{ $('Find expired rows (bottom-up)').first().json.invalid_dates }}.",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "03bd486d-0e79-4316-ae81-3d776a563669",
+      "name": "Report (after delete)",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1200,
+        -96
+      ],
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "chatId": "<__PLACEHOLDER_VALUE__Telegram chat ID for alerts__>",
+        "text": "=Retention purge ({{ $('Find expired rows (bottom-up)').first().json.dry_run ? 'DRY RUN, nothing deleted' : 'live' }}): {{ $('Find expired rows (bottom-up)').first().json.count }} expired row(s). Rows with unreadable delete_after: {{ $('Find expired rows (bottom-up)').first().json.invalid_dates }}.",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "b854c970-68ad-4dcb-9d09-eb7ffdcd5472",
+      "name": "Report (dry run / nothing)",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        960,
+        96
+      ],
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "content": "## Retention purge (ships as DRY RUN)\nDeletes rows whose delete_after has passed, bottom-up so row numbers stay valid. Flip DRY_RUN in the Code node only after a dry run matched expectations.\nDoes NOT reach Sheets version history, n8n execution history, backups or Telegram.",
+        "height": 224,
+        "width": 640,
+        "color": 5
+      },
+      "id": "4effe74a-036e-44af-ae05-dde0e91775a7",
+      "name": "Sticky Note 723240a5",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        208,
+        -112
+      ]
+    }
+  ],
+  "connections": {
+    "Daily 03:00": {
+      "main": [
+        [
+          {
+            "node": "Read all leads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read all leads": {
+      "main": [
+        [
+          {
+            "node": "Find expired rows (bottom-up)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find expired rows (bottom-up)": {
+      "main": [
+        [
+          {
+            "node": "Live and something to delete?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Live and something to delete?": {
+      "main": [
+        [
+          {
+            "node": "Delete row",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Report (dry run / nothing)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Delete row": {
+      "main": [
+        [
+          {
+            "node": "Report (after delete)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "timezone": "Europe/Berlin"
+  },
+  "nodeGroups": []
+}
