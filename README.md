@@ -2,7 +2,7 @@
 
 Workflows I built on my own self-hosted n8n instance (Docker Compose). My day job is running customer operations for controlled substances at a pharma wholesaler, so most of these come from problems I know from work: documents that need checking, data that has to match across systems, and steps where a person has to sign off before anything changes.
 
-None of this runs in production. The case studies use made-up data, and company names are replaced with neutral descriptions.
+These are private projects. The case studies use made-up data, and company names are replaced with neutral descriptions. They show how I plan processes, failure cases and human review.
 
 Some of these are a few weeks older than others, and I'd build them differently now. Each project has a short "What I'd change today" section.
 
